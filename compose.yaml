@@ -1,0 +1,21 @@
+services:
+  download:
+    build: .
+    image: maia2-go
+    user: "0:0"
+    command: ["download", "-type", "rapid", "-dir", "/models"]
+    volumes:
+      - models:/models
+  maia2:
+    image: maia2-go
+    depends_on:
+      download:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - models:/models:ro
+    restart: unless-stopped
+
+volumes:
+  models:
