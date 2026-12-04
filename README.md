@@ -7,7 +7,7 @@ checkpoints are read directly as data; there is no export or conversion step.
 
 The model takes a FEN and both players' ratings, and returns a probability for
 every legal move plus an expected game score. This is position inference, not a
-search engine or a UCI interface.
+tree search engine. A UCI command exposes policy sampling to chess GUIs.
 
 ## Docker
 
@@ -79,12 +79,49 @@ CGO_ENABLED=0 go build -buildvcs=false -o maia2 ./cmd/maia2
 ./maia2 infer -elo-self 1500 -elo-opponent 1800
 ./maia2 infer -fen 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
 ./maia2 serve -addr 127.0.0.1:8080
+./maia2 uci -model models/rapid_model.pt
 ```
 
-Use `-model models/blitz_model.pt` with `infer` or `serve` to select Blitz.
+Use `-model models/blitz_model.pt` with `infer`, `serve`, or `uci` to select Blitz.
 `download -dir PATH` changes the download destination. Downloads are atomic;
 an invalid existing cache is reported without replacing it. Google Drive quota
 or confirmation pages fail the checksum check rather than being saved as models.
+
+## UCI chess GUIs
+
+Build and download a checkpoint using the commands above, then configure your
+chess GUI to launch the `maia2` binary with arguments
+`uci -model /absolute/path/to/models/rapid_model.pt`. The model path is local; this
+command does not download checkpoints. Protocol output goes to stdout and
+startup logs go to stderr.
+
+The engine advertises `EloSelf` and `EloOpponent` options (integers from 0 to
+5000, both defaulting to 1500). They use Maia2's existing Elo categories: below
+1100, 100-point buckets through 1999, and 2000 or above. `EloSelf` always refers
+to Maia's side, regardless of color. For example, a GUI sends:
+
+```text
+uci
+setoption name EloSelf value 600
+setoption name EloOpponent value 800
+isready
+position startpos moves e2e4
+go wtime 60000 btime 60000
+```
+
+Each `go` samples one legal move from the native policy and emits `bestmove`.
+`position startpos` and six-field `position fen` support optional UCI move lists;
+moves are applied in order and only the final position is passed to Maia2.
+`ucinewgame` resets the position to the starting board. Checkmate and stalemate
+return `bestmove 0000`.
+
+This is policy inference without tree search: clock, depth, node, and mate limits
+do not change the evaluation, and no centipawn scores are reported. `searchmoves`
+restricts sampling. `go infinite` holds its result until `stop`; `go ponder`
+holds it until `ponderhit` or `stop`. `isready` and `quit` remain responsive during
+inference. `stop` releases a finished result immediately, or waits for the current
+forward pass, which cannot be interrupted. Rating inputs describe human move
+conditioning, not measured engine strength.
 
 ## Library
 
@@ -260,8 +297,8 @@ MAIA2_TEST_BLITZ_PATH="$PWD/models/blitz_model.pt" \
 
 The regular suite checks numerical operations, all 64 reference encodings and
 legal move masks, Elo categories, invalid inputs, checkpoint decoding, download
-integrity, and the HTTP API. The real-model tests skip when their environment
-variables are absent; Docker's build runs the regular suite without downloading
+integrity, the HTTP API, and UCI sessions. The real-model tests skip when their
+environment variables are absent; Docker's build runs the regular suite without downloading
 weights.
 
 Verified on linux/amd64 against 360 Rapid and 360 Blitz reference predictions:
